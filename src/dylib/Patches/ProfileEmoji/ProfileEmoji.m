@@ -1,11 +1,71 @@
 #import "StdPatch/StdPatch.h"
 
-extern DPPatch DPProfileEmoji, DPProfileEmojiCurrentOnly;
+extern DPPatch DPProfileEmoji, DPProfileEmojiCurrentOnly, DPProfileEmojiLarge;
 
 static NSString *const DPEmojisKey = @"profileEmojis";
 static const CGFloat DPSidebarEmojiSize = 13.5, DPSidebarEmojiWidth = 16, DPSidebarDotWidth = 6, DPSidebarGap = 10;
 static NSHashTable<NSViewController *> *DPProfilePanes;
 static char DPLabelKey, DPRowKey, DPNativeFrameKey, DPDotShiftedKey, DPSwitcherKey;
+
+// Larger Click Area: more room around each item so there is more of it to click. The emoji keeps its size.
+static BOOL DPLargeItems(void) { return DPProfileEmoji.on && DPProfileEmojiLarge.on; }
+static CGFloat DPItemEmojiWidth(void) { return DPLargeItems() ? 22 : DPSidebarEmojiWidth; }
+static CGFloat DPItemGap(void) { return DPLargeItems() ? 16 : DPSidebarGap; }
+
+// A shade behind each profile showing where a click chooses it, darker under the pointer. Clicks pass through to the item.
+@interface DPProfileHoverView : NSView
+@property(nonatomic) BOOL hovered;
+@end
+
+@implementation DPProfileHoverView {
+    NSTrackingArea *_area;
+}
+- (BOOL)wantsUpdateLayer { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)updateLayer {
+    self.layer.cornerRadius = 7;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:self.hovered ? 0.16 : 0.07].CGColor;
+}
+- (void)setHovered:(BOOL)hovered {
+    if (_hovered == hovered) return;
+    _hovered = hovered;
+    self.needsDisplay = YES;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                           owner:self userInfo:nil];
+    [self addTrackingArea:_area];
+}
+- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; }
+- (void)mouseExited:(NSEvent *)event { self.hovered = NO; }
+@end
+
+static char DPHoverAreaKey;
+
+// The shades sit in the switcher under its items, so they can be as tall as the row a click is taken from.
+static void DPSyncHoverAreas(NSView *switcher, NSArray<NSView *> *items, BOOL show) {
+    NSMutableSet<NSView *> *kept = [NSMutableSet set];
+    CGFloat height = MIN(NSHeight(switcher.bounds), 28);
+    for (NSView *item in show ? items : @[]) {
+        if (item.superview != switcher || item.hidden || NSWidth(item.frame) < 8 || height < 8) continue;
+        DPProfileHoverView *shade = DPGet(item, &DPHoverAreaKey);
+        if (!shade) {
+            shade = [DPProfileHoverView new];
+            shade.wantsLayer = YES;
+            DPSet(item, &DPHoverAreaKey, shade);
+        }
+        if (shade.superview != switcher) [switcher addSubview:shade positioned:NSWindowBelow relativeTo:nil];
+        NSRect target = NSMakeRect(NSMinX(item.frame) + 2, round(NSMidY(switcher.bounds) - height / 2), NSWidth(item.frame) - 4, height);
+        if (!NSEqualRects(shade.frame, target)) shade.frame = target;
+        [kept addObject:shade];
+    }
+    for (NSView *sub in [switcher.subviews copy])
+        if ([sub isKindOfClass:DPProfileHoverView.class] && ![kept containsObject:sub]) [sub removeFromSuperview];
+    if (!show) for (NSView *item in items) if (DPGet(item, &DPHoverAreaKey)) DPSet(item, &DPHoverAreaKey, nil);
+}
 
 // A selection Dia no longer exposes counts as current, so a renamed property can't hide every emoji.
 static BOOL DPCurrent(id selection) {
@@ -115,7 +175,7 @@ static void DPShowSidebarItem(NSView *item) {
 static CGFloat DPSidebarItemWidth(NSView *item, NSDictionary *views, NSDictionary *emojis) {
     NSString *spaceID = DPSpaceIDOf(item, views);
     BOOL showEmoji = spaceID && emojis[spaceID] && DPCurrent(DPSwiftValue(item, @"isSelected"));
-    return (showEmoji ? DPSidebarEmojiWidth : DPSidebarDotWidth) + DPSidebarGap;
+    return (showEmoji ? DPItemEmojiWidth() : DPSidebarDotWidth) + DPItemGap();
 }
 
 static NSComparisonResult DPSidebarCompareItems(NSView *a, NSView *b) {
@@ -145,6 +205,7 @@ static void DPLayoutSidebarRow(NSView *switcher) {
             }
             if (!on) DPSet(item, &DPNativeFrameKey, nil);
         }
+        DPSyncHoverAreas(switcher, views.allValues, NO);
         if (!on) DPSet(switcher, &DPSwitcherKey, nil);
         return;
     }
@@ -163,11 +224,25 @@ static void DPLayoutSidebarRow(NSView *switcher) {
         }
         x += width;
     }
+    DPSyncHoverAreas(switcher, row, DPLargeItems());
 }
 
 static void DPSidebarSwitcher_layout(NSView *self, SEL _cmd) {
     DPCallOriginal(DPSidebarSwitcher_layout, self);
     DPLayoutSidebarRow(self);
+}
+
+// The row is taller than its items, so a click just above or below one still chooses it.
+static NSView *DPSidebarSwitcher_hitTest(NSView *self, SEL _cmd, NSPoint point) {
+    NSView *hit = DPCallOriginal(DPSidebarSwitcher_hitTest, self, point);
+    if (hit != self || !DPLargeItems()) return hit;
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    NSDictionary *views = DPSwiftValue(self, @"itemViews");
+    for (NSView *item in views.allValues) {
+        if (![item isKindOfClass:NSView.class] || item.hidden || local.x < NSMinX(item.frame) || local.x >= NSMaxX(item.frame)) continue;
+        return [item hitTest:NSMakePoint(NSMidX(item.frame), NSMidY(item.frame))] ?: hit;
+    }
+    return hit;
 }
 
 static void DPSidebarItem_setFrame(NSView *self, SEL _cmd, NSRect frame) {
@@ -311,6 +386,7 @@ static void DPApplyProfileEmoji(DPPatch *patch) {
 }
 
 static void DPApplyProfileEmojiCurrentOnly(DPPatch *patch) { DPRefresh(); }
+static void DPApplyProfileEmojiLarge(DPPatch *patch) { DPRefresh(); }
 
 static void DPProfilePane_viewDidLoad(NSViewController *self, SEL _cmd) {
     DPCallOriginal(DPProfilePane_viewDidLoad, self);
@@ -324,6 +400,7 @@ static void DPInstallProfileEmoji(void) {
     for (NSNotificationName name in @[ DPPatchesDidChangeNotification, NSUserDefaultsDidChangeNotification ])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { DPForgetEmojis(); }];
     DPHookClass(objc_getClass(DPDiaSpaceSwitcher), @selector(layout), (IMP)DPSidebarSwitcher_layout);
+    DPHookClass(objc_getClass(DPDiaSpaceSwitcher), @selector(hitTest:), (IMP)DPSidebarSwitcher_hitTest);
     DPHookClass(objc_getClass(DPDiaSpaceSwitcherItem), @selector(setFrame:), (IMP)DPSidebarItem_setFrame);
     DPHook(DPDiaSpaceSwitcherItem, @selector(layout), (IMP)DPSidebarItem_layout);
     DPHook(DPDiaSpaceSwitcherItem, @selector(updateLayer), (IMP)DPSidebarItem_updateLayer);
@@ -355,4 +432,16 @@ DP_PATCH(DPProfileEmojiCurrentOnly) {
     .tint = @"systemRedColor",
     .requires = @"profileEmoji",
     .apply = DPApplyProfileEmojiCurrentOnly,
+};
+
+DP_PATCH(DPProfileEmojiLarge) {
+    .key = @"profileEmojiLarge",
+    .order = 84,
+    .defaultOn = NO,
+    .title = @"Larger Click Area",
+    .detail = @"Give every profile in the switcher more room to click, with a shade behind each that darkens under the pointer to show where, as in Arc.",
+    .symbol = @"arrow.up.left.and.arrow.down.right",
+    .tint = @"systemRedColor",
+    .requires = @"profileEmoji",
+    .apply = DPApplyProfileEmojiLarge,
 };
