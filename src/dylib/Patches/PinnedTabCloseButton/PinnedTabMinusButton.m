@@ -72,7 +72,7 @@ static void DPContent_layout(NSView *self, SEL _cmd) {
     DPSyncCloseImage(self);
 }
 
-// Dia 1.62.2 removes the tab whatever close style is set for the click, so choose Close in the tab's own menu, which unloads a pinned tab in place.
+// Newer Dia (seen on 1.63.0) removes the tab whatever close style is set for the click, so choose Close in the tab's own menu, which unloads a pinned tab in place.
 static BOOL DPCloseFromMenu(NSView *content) {
     NSView *tab = DPEnclosingTab(content);
     if (!tab || !DPMinusController(content)) return NO;
