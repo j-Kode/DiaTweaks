@@ -9,7 +9,7 @@ static char DPLabelKey, DPRowKey, DPNativeFrameKey, DPDotShiftedKey, DPSwitcherK
 
 // Larger Icons and Click Area: a bigger emoji, and more room around each item so there is more of it to click.
 static BOOL DPLargeItems(void) { return DPProfileEmoji.on && DPProfileEmojiLarge.on; }
-static CGFloat DPItemEmojiSize(void) { return DPLargeItems() ? 17 : DPSidebarEmojiSize; }
+static CGFloat DPItemEmojiSize(void) { return DPLargeItems() ? 15 : DPSidebarEmojiSize; }
 static CGFloat DPItemEmojiWidth(void) { return DPLargeItems() ? 22 : DPSidebarEmojiWidth; }
 static CGFloat DPItemGap(void) { return DPLargeItems() ? 16 : DPSidebarGap; }
 
