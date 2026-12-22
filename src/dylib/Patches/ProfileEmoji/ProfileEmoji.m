@@ -1,11 +1,17 @@
 #import "StdPatch/StdPatch.h"
 
-extern DPPatch DPProfileEmoji, DPProfileEmojiCurrentOnly;
+extern DPPatch DPProfileEmoji, DPProfileEmojiCurrentOnly, DPProfileEmojiLarge;
 
 static NSString *const DPEmojisKey = @"profileEmojis";
 static const CGFloat DPSidebarEmojiSize = 13.5, DPSidebarEmojiWidth = 16, DPSidebarDotWidth = 6, DPSidebarGap = 10;
 static NSHashTable<NSViewController *> *DPProfilePanes;
 static char DPLabelKey, DPRowKey, DPNativeFrameKey, DPDotShiftedKey, DPSwitcherKey;
+
+// Larger Icons and Click Area: a bigger emoji, and more room around each item so there is more of it to click.
+static BOOL DPLargeItems(void) { return DPProfileEmoji.on && DPProfileEmojiLarge.on; }
+static CGFloat DPItemEmojiSize(void) { return DPLargeItems() ? 17 : DPSidebarEmojiSize; }
+static CGFloat DPItemEmojiWidth(void) { return DPLargeItems() ? 22 : DPSidebarEmojiWidth; }
+static CGFloat DPItemGap(void) { return DPLargeItems() ? 16 : DPSidebarGap; }
 
 // A selection Dia no longer exposes counts as current, so a renamed property can't hide every emoji.
 static BOOL DPCurrent(id selection) {
@@ -109,13 +115,13 @@ static void DPShowSidebarItem(NSView *item) {
         BOOL shift = dot && any;
         if (shift != shifted) DPSet(item, &DPDotShiftedKey, shift ? @YES : nil);
     }
-    DPShowEmoji(item, dot, emoji, DPSidebarEmojiSize, selected ? 1 : 0.45);
+    DPShowEmoji(item, dot, emoji, DPItemEmojiSize(), selected ? 1 : 0.45);
 }
 
 static CGFloat DPSidebarItemWidth(NSView *item, NSDictionary *views, NSDictionary *emojis) {
     NSString *spaceID = DPSpaceIDOf(item, views);
     BOOL showEmoji = spaceID && emojis[spaceID] && DPCurrent(DPSwiftValue(item, @"isSelected"));
-    return (showEmoji ? DPSidebarEmojiWidth : DPSidebarDotWidth) + DPSidebarGap;
+    return (showEmoji ? DPItemEmojiWidth() : DPSidebarDotWidth) + DPItemGap();
 }
 
 static NSComparisonResult DPSidebarCompareItems(NSView *a, NSView *b) {
@@ -168,6 +174,19 @@ static void DPLayoutSidebarRow(NSView *switcher) {
 static void DPSidebarSwitcher_layout(NSView *self, SEL _cmd) {
     DPCallOriginal(DPSidebarSwitcher_layout, self);
     DPLayoutSidebarRow(self);
+}
+
+// The row is taller than its items, so a click just above or below one still chooses it.
+static NSView *DPSidebarSwitcher_hitTest(NSView *self, SEL _cmd, NSPoint point) {
+    NSView *hit = DPCallOriginal(DPSidebarSwitcher_hitTest, self, point);
+    if (hit != self || !DPLargeItems()) return hit;
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    NSDictionary *views = DPSwiftValue(self, @"itemViews");
+    for (NSView *item in views.allValues) {
+        if (![item isKindOfClass:NSView.class] || item.hidden || local.x < NSMinX(item.frame) || local.x >= NSMaxX(item.frame)) continue;
+        return [item hitTest:NSMakePoint(NSMidX(item.frame), NSMidY(item.frame))] ?: hit;
+    }
+    return hit;
 }
 
 static void DPSidebarItem_setFrame(NSView *self, SEL _cmd, NSRect frame) {
@@ -311,6 +330,7 @@ static void DPApplyProfileEmoji(DPPatch *patch) {
 }
 
 static void DPApplyProfileEmojiCurrentOnly(DPPatch *patch) { DPRefresh(); }
+static void DPApplyProfileEmojiLarge(DPPatch *patch) { DPRefresh(); }
 
 static void DPProfilePane_viewDidLoad(NSViewController *self, SEL _cmd) {
     DPCallOriginal(DPProfilePane_viewDidLoad, self);
@@ -324,6 +344,7 @@ static void DPInstallProfileEmoji(void) {
     for (NSNotificationName name in @[ DPPatchesDidChangeNotification, NSUserDefaultsDidChangeNotification ])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { DPForgetEmojis(); }];
     DPHookClass(objc_getClass(DPDiaSpaceSwitcher), @selector(layout), (IMP)DPSidebarSwitcher_layout);
+    DPHookClass(objc_getClass(DPDiaSpaceSwitcher), @selector(hitTest:), (IMP)DPSidebarSwitcher_hitTest);
     DPHookClass(objc_getClass(DPDiaSpaceSwitcherItem), @selector(setFrame:), (IMP)DPSidebarItem_setFrame);
     DPHook(DPDiaSpaceSwitcherItem, @selector(layout), (IMP)DPSidebarItem_layout);
     DPHook(DPDiaSpaceSwitcherItem, @selector(updateLayer), (IMP)DPSidebarItem_updateLayer);
@@ -355,4 +376,16 @@ DP_PATCH(DPProfileEmojiCurrentOnly) {
     .tint = @"systemRedColor",
     .requires = @"profileEmoji",
     .apply = DPApplyProfileEmojiCurrentOnly,
+};
+
+DP_PATCH(DPProfileEmojiLarge) {
+    .key = @"profileEmojiLarge",
+    .order = 84,
+    .defaultOn = NO,
+    .title = @"Larger Icons and Click Area",
+    .detail = @"Make each profile’s emoji bigger and give every profile in the switcher more room, so it’s easier to click, as in Arc.",
+    .symbol = @"arrow.up.left.and.arrow.down.right",
+    .tint = @"systemRedColor",
+    .requires = @"profileEmoji",
+    .apply = DPApplyProfileEmojiLarge,
 };
