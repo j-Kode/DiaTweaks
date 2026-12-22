@@ -7,9 +7,8 @@ static const CGFloat DPSidebarEmojiSize = 13.5, DPSidebarEmojiWidth = 16, DPSide
 static NSHashTable<NSViewController *> *DPProfilePanes;
 static char DPLabelKey, DPRowKey, DPNativeFrameKey, DPDotShiftedKey, DPSwitcherKey;
 
-// Larger Icons and Click Area: a bigger emoji, and more room around each item so there is more of it to click.
+// Larger Click Area: more room around each item so there is more of it to click. The emoji keeps its size.
 static BOOL DPLargeItems(void) { return DPProfileEmoji.on && DPProfileEmojiLarge.on; }
-static CGFloat DPItemEmojiSize(void) { return DPLargeItems() ? 14 : DPSidebarEmojiSize; }
 static CGFloat DPItemEmojiWidth(void) { return DPLargeItems() ? 22 : DPSidebarEmojiWidth; }
 static CGFloat DPItemGap(void) { return DPLargeItems() ? 16 : DPSidebarGap; }
 
@@ -170,7 +169,7 @@ static void DPShowSidebarItem(NSView *item) {
         BOOL shift = dot && any;
         if (shift != shifted) DPSet(item, &DPDotShiftedKey, shift ? @YES : nil);
     }
-    DPShowEmoji(item, dot, emoji, DPItemEmojiSize(), selected ? 1 : 0.45);
+    DPShowEmoji(item, dot, emoji, DPSidebarEmojiSize, selected ? 1 : 0.45);
 }
 
 static CGFloat DPSidebarItemWidth(NSView *item, NSDictionary *views, NSDictionary *emojis) {
@@ -439,8 +438,8 @@ DP_PATCH(DPProfileEmojiLarge) {
     .key = @"profileEmojiLarge",
     .order = 84,
     .defaultOn = NO,
-    .title = @"Larger Icons and Click Area",
-    .detail = @"Make each profile’s emoji bigger and give every profile in the switcher more room, with a shade behind each that darkens under the pointer to show where to click, as in Arc.",
+    .title = @"Larger Click Area",
+    .detail = @"Give every profile in the switcher more room to click, with a shade behind each that darkens under the pointer to show where, as in Arc.",
     .symbol = @"arrow.up.left.and.arrow.down.right",
     .tint = @"systemRedColor",
     .requires = @"profileEmoji",
