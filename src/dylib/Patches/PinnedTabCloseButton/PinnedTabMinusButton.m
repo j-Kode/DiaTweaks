@@ -72,11 +72,32 @@ static void DPContent_layout(NSView *self, SEL _cmd) {
     DPSyncCloseImage(self);
 }
 
+// Dia 1.62.2 removes the tab whatever close style is set for the click, so choose Close in the tab's own menu, which unloads a pinned tab in place.
+static BOOL DPCloseFromMenu(NSView *content) {
+    NSView *tab = DPEnclosingTab(content);
+    if (!tab || !DPMinusController(content)) return NO;
+    NSMenu *menu = DPTabContextMenu(tab);
+    NSMenuItem *close = [menu itemWithTitle:@"Close"];
+    // Other locales title it differently, but it is always the one bound to ⌘W.
+    for (NSMenuItem *entry in close ? @[] : menu.itemArray) {
+        if (entry.submenu || ![entry.keyEquivalent.lowercaseString isEqualToString:@"w"]) continue;
+        if ((entry.keyEquivalentModifierMask & NSEventModifierFlagDeviceIndependentFlagsMask) != NSEventModifierFlagCommand) continue;
+        close = entry;
+        break;
+    }
+    if (!close || close.hidden || !close.enabled) return NO;
+    [menu performActionForItemAtIndex:[menu indexOfItem:close]];
+    // Dia skips re-laying out hovered tabs after closing the page.
+    __weak NSView *weakContent = content;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ weakContent.needsLayout = YES; });
+    return YES;
+}
+
 // Gate on the shown icon so a stale minus still keeps the tab pinned.
 static void DPContent_closeButtonClicked(NSView *self, SEL _cmd) {
     NSImage *shown = DPCloseButton(self).image;
-    if (DPMinusOn() && shown && shown == DPMinus
-        && DPClickKeepingTab(self, ^{ DPCallOriginal(DPContent_closeButtonClicked, self); }))
+    if (DPMinusOn() && (DPCloseFromMenu(self)
+        || (shown && shown == DPMinus && DPClickKeepingTab(self, ^{ DPCallOriginal(DPContent_closeButtonClicked, self); }))))
         return;
     if (DPPinnedTabCloseButton.on && shown && shown == DPClose
         && DPClickWithCloseStyle(self, 0, ^{ DPCallOriginal(DPContent_closeButtonClicked, self); }))
