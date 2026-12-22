@@ -13,6 +13,61 @@ static CGFloat DPItemEmojiSize(void) { return DPLargeItems() ? 17 : DPSidebarEmo
 static CGFloat DPItemEmojiWidth(void) { return DPLargeItems() ? 22 : DPSidebarEmojiWidth; }
 static CGFloat DPItemGap(void) { return DPLargeItems() ? 16 : DPSidebarGap; }
 
+// A shade behind each profile showing where a click chooses it, darker under the pointer. Clicks pass through to the item.
+@interface DPProfileHoverView : NSView
+@property(nonatomic) BOOL hovered;
+@end
+
+@implementation DPProfileHoverView {
+    NSTrackingArea *_area;
+}
+- (BOOL)wantsUpdateLayer { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (void)updateLayer {
+    self.layer.cornerRadius = 7;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.backgroundColor = [NSColor.labelColor colorWithAlphaComponent:self.hovered ? 0.16 : 0.07].CGColor;
+}
+- (void)setHovered:(BOOL)hovered {
+    if (_hovered == hovered) return;
+    _hovered = hovered;
+    self.needsDisplay = YES;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                           owner:self userInfo:nil];
+    [self addTrackingArea:_area];
+}
+- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; }
+- (void)mouseExited:(NSEvent *)event { self.hovered = NO; }
+@end
+
+static char DPHoverAreaKey;
+
+// The shades sit in the switcher under its items, so they can be as tall as the row a click is taken from.
+static void DPSyncHoverAreas(NSView *switcher, NSArray<NSView *> *items, BOOL show) {
+    NSMutableSet<NSView *> *kept = [NSMutableSet set];
+    CGFloat height = MIN(NSHeight(switcher.bounds), 28);
+    for (NSView *item in show ? items : @[]) {
+        if (item.superview != switcher || item.hidden || NSWidth(item.frame) < 8 || height < 8) continue;
+        DPProfileHoverView *shade = DPGet(item, &DPHoverAreaKey);
+        if (!shade) {
+            shade = [DPProfileHoverView new];
+            shade.wantsLayer = YES;
+            DPSet(item, &DPHoverAreaKey, shade);
+        }
+        if (shade.superview != switcher) [switcher addSubview:shade positioned:NSWindowBelow relativeTo:nil];
+        NSRect target = NSMakeRect(NSMinX(item.frame) + 2, round(NSMidY(switcher.bounds) - height / 2), NSWidth(item.frame) - 4, height);
+        if (!NSEqualRects(shade.frame, target)) shade.frame = target;
+        [kept addObject:shade];
+    }
+    for (NSView *sub in [switcher.subviews copy])
+        if ([sub isKindOfClass:DPProfileHoverView.class] && ![kept containsObject:sub]) [sub removeFromSuperview];
+    if (!show) for (NSView *item in items) if (DPGet(item, &DPHoverAreaKey)) DPSet(item, &DPHoverAreaKey, nil);
+}
+
 // A selection Dia no longer exposes counts as current, so a renamed property can't hide every emoji.
 static BOOL DPCurrent(id selection) {
     return !DPProfileEmojiCurrentOnly.on || !selection || [selection boolValue];
@@ -151,6 +206,7 @@ static void DPLayoutSidebarRow(NSView *switcher) {
             }
             if (!on) DPSet(item, &DPNativeFrameKey, nil);
         }
+        DPSyncHoverAreas(switcher, views.allValues, NO);
         if (!on) DPSet(switcher, &DPSwitcherKey, nil);
         return;
     }
@@ -169,6 +225,7 @@ static void DPLayoutSidebarRow(NSView *switcher) {
         }
         x += width;
     }
+    DPSyncHoverAreas(switcher, row, DPLargeItems());
 }
 
 static void DPSidebarSwitcher_layout(NSView *self, SEL _cmd) {
@@ -383,7 +440,7 @@ DP_PATCH(DPProfileEmojiLarge) {
     .order = 84,
     .defaultOn = NO,
     .title = @"Larger Icons and Click Area",
-    .detail = @"Make each profile’s emoji bigger and give every profile in the switcher more room, so it’s easier to click, as in Arc.",
+    .detail = @"Make each profile’s emoji bigger and give every profile in the switcher more room, with a shade behind each that darkens under the pointer to show where to click, as in Arc.",
     .symbol = @"arrow.up.left.and.arrow.down.right",
     .tint = @"systemRedColor",
     .requires = @"profileEmoji",
