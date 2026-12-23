@@ -768,7 +768,9 @@ static CGFloat DPStyleAsNewTab(NSView *panel) {
 static void DPStopMoving(NSView *panel) {
     CALayer *layer = panel.layer;
     for (NSString *key in layer.animationKeys) {
-        NSString *path = [(CAPropertyAnimation *)[layer animationForKey:key] keyPath];
+        // Dia also runs animation groups here, which have no key path.
+        CAAnimation *animation = [layer animationForKey:key];
+        NSString *path = [animation isKindOfClass:CAPropertyAnimation.class] ? ((CAPropertyAnimation *)animation).keyPath : nil;
         if ([path hasPrefix:@"position"] || [path hasPrefix:@"bounds"] || [path isEqualToString:@"frame"]) [layer removeAnimationForKey:key];
     }
 }
